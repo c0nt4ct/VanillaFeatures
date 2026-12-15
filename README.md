@@ -42,10 +42,7 @@ using Microsoft.FeatureManagement;
 using VanillaFeatures;
 
 // Before builder.Build()
-await builder.AddVanillaFeaturesAsync(options =>
-{
-    options.StoragePath = "App_Data/vanillafeatures";
-});
+await builder.AddVanillaFeaturesAsync();
 builder.Services.AddFeatureManagement();
 builder.Services.AddVanillaFeaturesRoleAuthorization(
     readRoles: new[] { "FeatureReader", "Administrator" },
@@ -55,7 +52,7 @@ builder.Services.AddVanillaFeaturesRoleAuthorization(
 app.MapVanillaFeatures();
 ```
 
-Keep `App_Data/vanillafeatures` outside all static-file roots. Open `/featureflags/` over HTTPS, create a flag, and save it. Confirm the new value in a fresh request to your application. If your app already evaluates flags, [import its feature file](#import-feature-documents).
+The default store is `vanillafeatures` under the content root. Keep the store outside all static-file roots. Open `/featureflags/` over HTTPS, create a flag, and save it. Confirm the new value in a fresh request to your application. If your app already evaluates flags, [import its feature file](#import-feature-documents).
 
 ## Integration
 
@@ -113,7 +110,7 @@ options.ImportFromDirectory("config/features", pattern: "**/features.json", mode
 
 Select one of these calls in your registration callback.
 
-To replace the complete revision on demand, open **JSON** and choose **Import configured sources**. The API equivalent is `POST /api/import` with `{"confirm":true}`, the current `If-Match` ETag and the antiforgery token. All configured files are read and validated together. The **Import JSON** button uploads a JSON document into the selected scope.
+To replace the complete revision on demand, open **JSON** and choose **Import configured sources**. The API equivalent is `POST /api/import` with `{"confirm":true}`, the current `If-Match` ETag and the applicable [write protections](#update-a-flag). All configured files are read and validated together. The **Import JSON** button uploads a JSON document into the selected scope.
 
 ### Integration modes
 
@@ -266,22 +263,21 @@ Snapshot protocol version 1 uses a ZIP of the active revision's manifest and fea
 
 ### Use host roles
 
-`AddVanillaFeaturesRoleAuthorization` registers `VanillaFeatures.Read` and `VanillaFeatures.Write`. A user can satisfy each policy with any role in the corresponding list. Include administrators in both lists if they should read and write. The parameterless `MapVanillaFeatures` and `MapVanillaFeaturesApi` use those policies. If your ASP.NET Core Identity setup does not issue roles, enable role support in the host when you configure Identity.
+`AddVanillaFeaturesRoleAuthorization` registers `VanillaFeatures.Read` and `VanillaFeatures.Write`. A user can satisfy each policy with any role in the corresponding list. Include administrators in both lists if they should read and write. Both overloads of `MapVanillaFeatures` and `MapVanillaFeaturesApi` use the registered role policies by default. If your ASP.NET Core Identity setup does not issue roles, enable role support in the host when you configure Identity.
 
-When you customize the route in a callback, select the role policies explicitly with `UseRoleAuthorization()`. Apply additional endpoint conventions to a dedicated parent group. This snippet assumes the host has registered the `TeamAccess` policy and the role helper. It serves the editor at `/team/features/`.
+Set `RoutePrefix` in the callback to use the registered roles at a different path. Apply additional endpoint conventions to a dedicated parent group. This snippet assumes the host has registered the `TeamAccess` policy and the role helper. It serves the editor at `/team/features/`.
 
 ```csharp
 var management = app.MapGroup("/team").RequireAuthorization("TeamAccess");
 management.MapVanillaFeatures(options =>
 {
     options.RoutePrefix = "/features";
-    options.UseRoleAuthorization();
 });
 ```
 
 ### Use named host policies
 
-If your application already has policies for feature management, assign them when you map the endpoints. This snippet assumes the host has registered `FeatureRead` and `FeatureWrite` and that users who can write also satisfy `FeatureRead`.
+Assign your named host policies when you map the endpoints. Choose either the role policies or a complete set of host policies. A writable mount requires both read and write policies. For a read-only mount, set the read policy. This snippet assumes the host has registered `FeatureRead` and `FeatureWrite` and that users who can write also satisfy `FeatureRead`.
 
 ```csharp
 app.MapVanillaFeatures(options =>
@@ -295,7 +291,7 @@ A policy can select specific authentication schemes. Policies without schemes us
 
 ### Read-only and anonymous mounts
 
-Set `ReadOnly = true` when you register management to disable writes and token issuance. A read-only mapping with named policies needs just `ReadPolicy`.
+Set `AllowManagementWrite = false` when you register management to disable writes and token issuance. A read-only mapping with named policies needs just `ReadPolicy`. Set `VanillaFeatures__AllowManagementWrite=false` to configure the same behavior through an environment variable.
 
 Set `AuthenticationEnabled = false` in the mapping callback to omit the mount's named policies. Explicit parent-group authorization still applies. Protect the mount with a separate access boundary before allowing anonymous access. Anyone who can reach an unprotected writable mount can obtain a token and change the active revision.
 
@@ -344,13 +340,13 @@ The host registers any custom filters and supplies targeting context to Microsof
 
 ### Storage and validation
 
-Set these options in the `AddVanillaFeaturesAsync` callback.
+Set these options under `VanillaFeatures` in the host configuration. The same section contains `ImportMode` and the nested `Replication` settings.
 
 | Property | Default | Use |
 | --- | --- | --- |
 | `StoragePath` | `vanillafeatures` | Store directory relative to the content root, or an absolute path. |
-| `ReadOnly` | `false` | Allow management reads and validation. Disable HTTP writes and token issuance. First bootstrap and authoritative startup imports can still write under a temporary lease. |
-| `MaxDocumentBytes` | 2 MiB | Limit each feature file, the aggregate JSON document, and request bodies. Accepts 128 bytes–64 MiB. |
+| `AllowManagementWrite` | `true` | Set to `false` to disable management writes and token issuance. Bootstrap and startup imports can still write under a temporary lease. |
+| `MaxDocumentBytes` | 2 MiB | Limit each feature file, the aggregate JSON document, and JSON request bodies. Accepts 128 bytes–64 MiB. |
 | `MaxDepth` | 64 | Limit JSON container nesting to 4–128 levels for writable hosts or 3–128 for read-only hosts. |
 | `MaxValidationIssues` | 100 | Return up to 1–1,000 validation issues. |
 | `ActorClaimType` | `ClaimTypes.NameIdentifier` | Choose which claim the history uses to identify the writer. |
@@ -358,14 +354,28 @@ Set these options in the `AddVanillaFeaturesAsync` callback.
 | `History.MaxSnapshots` | 50 | Retain up to 1–10,000 previous revisions. |
 | `History.MaxBytes` | 128 MiB | Limit previous revisions by combined manifest and payload size. The minimum budget is 128 bytes. |
 
-Bind host settings inside the callback. VanillaFeatures captures the resulting values at registration or mapping. Use the host's normal configuration precedence to select environment overrides.
+VanillaFeatures reads this section automatically when you call `AddVanillaFeaturesAsync()`. The optional callback can register import sources and set defaults in code. Explicit host settings take precedence over callback values and follow the host's configuration provider order. VanillaFeatures captures them at registration.
 
-```csharp
-await builder.AddVanillaFeaturesAsync(options =>
-    builder.Configuration.GetSection("FeatureUi:Storage").Bind(options));
+For a read-only volume, initialize and validate the store on writable storage before mounting it. Run the Standalone or Primary instance with `AllowManagementWrite = false`. Use `ImportMode.None`, or `ImportMode.Once` with a configured import source. `OnStartup` requires write access. Replicas always need writable local storage for synchronization.
+
+```json
+{
+  "VanillaFeatures": {
+    "StoragePath": "App_Data/vanillafeatures",
+    "History": {
+      "MaxSnapshots": 25
+    },
+    "ImportMode": "None",
+    "Replication": {
+      "Role": "Standalone"
+    }
+  }
+}
 ```
 
-For example, set `FeatureUi__Storage__History__MaxSnapshots` as an environment variable and restart the host. Each revision has at most 512 files, 64 MiB of file contents, and 10,000 features. Flattened configuration keys have at most 4,096 characters each and a combined 8 million characters. Area paths have at most 16 levels and 768 characters overall. Each segment has up to 64 characters and uses letters, digits, spaces, dots, hyphens or underscores. Reserved device names and leading or trailing spaces or dots are rejected.
+Set `VanillaFeatures__History__MaxSnapshots=50` to override the example in the environment. Restart the host after changing settings.
+
+Each revision has at most 512 files, 64 MiB of file contents, and 10,000 features. Flattened configuration keys have at most 4,096 characters each and a combined 8 million characters. Area paths have at most 16 levels and 768 characters overall. Each segment has up to 64 characters and uses letters, digits, spaces, dots, hyphens or underscores. Reserved device names and leading or trailing spaces or dots are rejected.
 
 ### Routing and policies
 
@@ -375,8 +385,9 @@ For example, set `FeatureUi__Storage__History__MaxSnapshots` as an environment v
 | --- | --- | --- |
 | `RoutePrefix` | `/featureflags` | Use literal path segments made of letters, digits, hyphens, or underscores. Start with `/` and omit the trailing slash. |
 | `AuthenticationEnabled` | `true` | Require the named mount policies. An existing parent group's authorization also applies. |
-| `ReadPolicy` | Set by the caller or role helper | Allow access to the editor, assets, and API. Required when authentication is enabled. |
-| `WritePolicy` | Set by the caller or role helper | Further restrict token issuance and writes. Required for authenticated writable mounts. |
+| `ReadPolicy` | Registered role read policy when available | Allow access to the editor, assets, and API. Required when authentication is enabled. |
+| `WritePolicy` | Registered role write policy when available | Further restrict token issuance and writes. Required for authenticated writable mounts. |
+| `HeaderOnlyBearerSchemes` | Empty | Opt registered header-only Bearer schemes into the [API antiforgery exception](#write-with-bearer-authentication). |
 
 `MapVanillaFeaturesUi` accepts its own `RoutePrefix` with the same default and syntax, a required `ReadPolicy`, and a required `ApiBasePath`. The latter is a literal same-origin path relative to the application's `PathBase`. Give the API its own access rules. [Integration modes](#integration-modes)
 
@@ -385,6 +396,16 @@ For example, set `FeatureUi__Storage__History__MaxSnapshots` as an environment v
 Paths in this reference are relative to the built-in mount. With the default route, `/api/document` is served at `/featureflags/api/document`. Include the host's `PathBase` and any parent route prefix when you build the URL.
 
 An authenticated management caller must satisfy the read policy. Token issuance and mutations on a writable mount also require the write policy. Responses produced by the mount use `Cache-Control: no-store`.
+
+### Export and restore a store
+
+On the **JSON** page, use **Export JSON** to download a Microsoft Feature Management document for all areas or the selected area. The JSON uses the Microsoft schema, which has no field for VanillaFeatures area assignments.
+
+Use **Export store** to download a ZIP containing the active revision manifest and all feature documents with their relative paths. The ZIP preserves nested and empty areas. It contains one revision. Host settings and previous revisions are outside the archive.
+
+Start the target instance normally to initialize its store. On its **JSON** page, choose **Import store**, select the ZIP, and confirm the replacement. The import replaces the target's active feature configuration and records a new local revision. The source instance is unaffected.
+
+API clients can download the ZIP with `GET /api/store/export`. To restore it, get the target's current ETag from `GET /api/document`, then send the ZIP as the raw body of `POST /api/store/import` with `Content-Type: application/zip` and that ETag in `If-Match`. Use the same authorization and antiforgery requirements as other writes. The ZIP upload limit is 72 MiB. The web server or reverse proxy may impose a lower request limit.
 
 ### OpenAPI
 
@@ -404,10 +425,12 @@ Point an OpenAPI tool at the URL or download the JSON and set the tool's server 
 | GET | `/api/antiforgery` | Sets the cookie when needed and returns `token` and `headerName`. |
 | GET | `/api/document` | Full JSON document and ETag. |
 | GET | `/api/export` | Full JSON as a download, with ETag. |
-| GET | `/api/areas` | All area paths, including the root as an empty string, with ETag. |
+| GET | `/api/store/export` | Download the active revision as a ZIP with its manifest and area files. |
+| POST | `/api/store/import` | Replace the active feature configuration from a ZIP request body. |
+| GET | `/api/areas` | All area paths and keys, including the root with an empty path and a null key, with ETag. |
 | POST | `/api/areas` | Create an empty area from `{ "path": "Sales/Checkout" }`. |
-| PUT | `/api/areas` | Rename or move a branch from `{ "path": "Sales", "destination": "Retail" }`. |
-| DELETE | `/api/areas?area=Sales%2FCheckout` | Delete an empty leaf area. |
+| PUT | `/api/areas/{key}` | Rename or move a branch to `{ "destination": "Retail" }`. |
+| DELETE | `/api/areas/{key}` | Delete an empty leaf area. |
 | GET | `/api/features` | Object with feature summaries in `items`, pagination in `hasMore`, and the document ETag header. |
 | GET | `/api/features/{key}` | Single feature and document ETag. |
 | POST | `/api/features` | Create a feature from a feature object. Returns 201 with `Location`, the full committed document, and ETag. |
@@ -423,9 +446,13 @@ Point an OpenAPI tool at the URL or download the JSON and set the tool's server 
 
 The capabilities response includes `role`, `sourceImportEnabled`, `areasEnabled`, `product`, `version`, `contractVersion`, `claim`, `authenticationEnabled`, `canWrite`, `userName`, `maxDocumentBytes`, `maxDepth`, `historyEnabled`, `runtimeCompatibility`, `featureKeyEncoding`, and `maxFeatureIdBytes`. The `userName` field comes from the read-policy identity's `Identity.Name`, or is null when that identity has no name. The host chooses the name claim.
 
-#### Feature keys and pagination
+#### Feature and area keys
 
 Use the `key` returned by `GET /api/features` in feature URLs. The key is the exact ID encoded as unpadded base64url UTF-8 bytes. For example, `A` becomes `QQ`. Summaries also include `id`, `enabled`, `description` (which can be null), `filterCount`, `variantCount`, and `area`. The ETag refers to the entire active revision.
+
+Use the `key` returned by `GET /api/areas` to rename, move or delete an area. An area key encodes its full path with the same unpadded base64url UTF-8 encoding. For example, `Sales/Checkout` becomes `U2FsZXMvQ2hlY2tvdXQ`. After a rename or move, fetch the new keys for the branch and its descendants. The root has a null key.
+
+#### Feature pagination
 
 The list accepts `offset` (default 0), `limit` (1–100, default 50), and case-insensitive substring `search`. Use `filter` with `all`, `enabled`, `disabled`, `withFilters`, or `withVariants`, and `sort` with `asc` or `desc`. The response body contains `items` and the boolean `hasMore`. When `hasMore` is true, advance the offset by the page size.
 
@@ -440,10 +467,10 @@ The history list accepts `offset` from 0 to 1,000,000 and `limit` from 0 to 100.
 ### Update a flag
 
 1. Read the current document or feature and retain its quoted ETag.
-2. Fetch `/api/antiforgery`. Keep the cookie and send the returned `token` in the header named by `headerName`.
+2. For browser-session writes, fetch `/api/antiforgery`. Keep the cookie and send the returned `token` in the header named by `headerName`. See [Bearer writes](#write-with-bearer-authentication) for CI clients.
 3. Send the ETag as a single strong `If-Match` value. For requests with a body, send UTF-8 `application/json` within the configured limits.
 
-This snippet uses an authenticated `HttpClient` named `client` with cookies enabled and a base address ending at the mount, for example `https://app.example/featureflags/`. Set `key` to the value from the feature listing. Bearer clients send their authorization header and retain the antiforgery cookie as well.
+This snippet uses an authenticated `HttpClient` named `client` with cookies enabled and a base address ending at the mount, for example `https://app.example/featureflags/`. Set `key` to the value from the feature listing.
 
 ```csharp
 using System.Net.Http.Json;
@@ -467,13 +494,28 @@ saved.EnsureSuccessStatusCode();
 
 Successful mutations return the committed document and its ETag. Feature creation returns 201 and a `Location` header. Other mutations return 200. A no-op keeps the ETag and adds no revision. Comparisons consider document structure, exact numeric tokens and file assignments. Validation-only requests work without an antiforgery token or ETag.
 
+### Write with Bearer authentication
+
+For CI, opt the host's registered header-only authentication scheme into `HeaderOnlyBearerSchemes`. Register a scheme whose handler reads the credential exclusively from the `Authorization: Bearer` header. The host's parent, read and write policies must authorize that same Bearer identity. Hosts that also support browser sessions can allow both schemes in those policies.
+
+```csharp
+app.MapVanillaFeaturesApi(options =>
+{
+    options.ReadPolicy = "FeatureFlagReader";
+    options.WritePolicy = "FeatureFlagAdministrator";
+    options.HeaderOnlyBearerSchemes.Add("CiBearer");
+});
+```
+
+With only the opted-in Bearer scheme authenticating the request, use the Bearer token to fetch the current ETag and then send it with the mutation in `If-Match`. This flow works with cookies disabled. For browser sessions, mixed authentication results and schemes outside the list, use the antiforgery flow above.
+
 ### Errors
 
 The API returns ProblemDetails with a `code` and, for validation errors, optional `issues`. Each issue has a code, a JSON Pointer, an English message, and a severity.
 
 | Status | Error codes |
 | --- | --- |
-| 400 | `invalid_json`, `duplicate_property`, `invalid_if_match`, `invalid_request`, `invalid_feature_key`, `invalid_pagination`, `invalid_feature_query`, `antiforgery_failed`, `confirmation_required`, `full_restore_required` |
+| 400 | `invalid_json`, `duplicate_property`, `invalid_if_match`, `invalid_request`, `invalid_feature_key`, `invalid_area_key`, `invalid_pagination`, `invalid_feature_query`, `antiforgery_failed`, `confirmation_required`, `full_restore_required` |
 | 401 / 403 | `access_denied`, `read_only` (403) |
 | 404 | `feature_not_found`, `snapshot_not_found`, `area_not_found` |
 | 409 | `id_collision`, `area_collision`, `area_not_empty`, `import_not_configured` |
@@ -496,9 +538,9 @@ Provide feature list and detail, document, export, and validation endpoints for 
 
 Return a strong document-wide ETag on document, feature list, and feature detail responses. Treat it as an opaque quoted value. Check `If-Match` and commit as one conditional operation. Return 412 on conflicts. Send the committed document and its ETag after each write, including a `Location` header and 201 for creation.
 
-Set `areasEnabled: true` only if you implement the area endpoints, area scoping and area information described above. For multi-instance status, return `role` from capabilities and implement the `replication` status endpoint. Return `replicaId` for the Replica view and `replicas` for the authenticated Primary view. Each contact contains `replicaId`, `lastSeenUtc`, and `statusCode`. The editor uses `sourceImportEnabled: true` to offer the configured-source import action to writers.
+Set `areasEnabled: true` only if you implement the area endpoints, area scoping and area information described above. Include both `path` and `key` in area list entries. For multi-instance status, return `role` from capabilities and implement the `replication` status endpoint. Return `replicaId` for the Replica view and `replicas` for the authenticated Primary view. Each contact contains `replicaId`, `lastSeenUtc`, and `statusCode`. The editor uses `sourceImportEnabled: true` to offer the configured-source import action to writers.
 
-Issue a token bound to the browser session and validate it on every write. Return its header name and token together. Return 401 or 403 on denied requests and use ProblemDetails for errors. Use the `antiforgery_failed` code for an expired or invalid token so the editor can obtain a fresh token and retry once.
+Issue a token bound to the browser session and validate it on browser-session writes. Return its header name and token together. Return 401 or 403 on denied requests and use ProblemDetails for errors. Use the `antiforgery_failed` code for an expired or invalid token so the editor can obtain a fresh token and retry once.
 
 ## Operations
 
@@ -637,7 +679,6 @@ management.RequireRateLimiting("FeatureManagementAccess");
 management.MapVanillaFeatures(options =>
 {
     options.RoutePrefix = FeatureBasicHandler.ManagementPath;
-    options.UseRoleAuthorization();
 });
 ```
 

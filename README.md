@@ -408,7 +408,7 @@ Point an OpenAPI tool at the URL or download the JSON and set the tool's server 
 | POST | `/api/areas` | Create an empty area from `{ "path": "Sales/Checkout" }`. |
 | PUT | `/api/areas` | Rename or move a branch from `{ "path": "Sales", "destination": "Retail" }`. |
 | DELETE | `/api/areas?area=Sales%2FCheckout` | Delete an empty leaf area. |
-| GET | `/api/features` | Page of feature summaries and document ETag. |
+| GET | `/api/features` | Object with feature summaries in `items`, pagination in `hasMore`, and the document ETag header. |
 | GET | `/api/features/{key}` | Single feature and document ETag. |
 | POST | `/api/features` | Create a feature from a feature object. Returns 201 with `Location`, the full committed document, and ETag. |
 | PUT | `/api/features/{key}` | Replace a feature with an object that has the same ID. |
@@ -427,7 +427,7 @@ The capabilities response includes `role`, `sourceImportEnabled`, `areasEnabled`
 
 Use the `key` returned by `GET /api/features` in feature URLs. The key is the exact ID encoded as unpadded base64url UTF-8 bytes. For example, `A` becomes `QQ`. Summaries also include `id`, `enabled`, `description` (which can be null), `filterCount`, `variantCount`, and `area`. The ETag refers to the entire active revision.
 
-The list accepts `offset` (default 0), `limit` (1–100, default 50), and case-insensitive substring `search`. Use `filter` with `all`, `enabled`, `disabled`, `withFilters`, or `withVariants`, and `sort` with `asc` or `desc`. The server returns `X-VanillaFeatures-HasMore: true` when another page is available. Advance the offset by the page size.
+The list accepts `offset` (default 0), `limit` (1–100, default 50), and case-insensitive substring `search`. Use `filter` with `all`, `enabled`, `disabled`, `withFilters`, or `withVariants`, and `sort` with `asc` or `desc`. The response body contains `items` and the boolean `hasMore`. When `hasMore` is true, advance the offset by the page size.
 
 #### Scope requests to an area
 
@@ -492,7 +492,7 @@ For [UI-only hosting](#integration-modes), serve the route suffixes after `/api/
 
 Return numeric `contractVersion: 1` from `capabilities`. This is independent of the product `version` shown in About. Include boolean `canWrite`, `authenticationEnabled`, and `historyEnabled`, positive integer `maxDocumentBytes` and `maxFeatureIdBytes`, and integer `maxDepth` from 3 to 128 (at least 4 for writers). Return `userName` as a string or null. Use `canWrite: false` for readers and `historyEnabled: false` when history is unavailable.
 
-Provide feature list and detail, document, export, and validation endpoints for a read-only UI. Add token issuance and mutation endpoints for writers, and history endpoints when enabled. Use `application/json` for successful JSON responses, raw JSON bytes for downloads, and URL-safe snapshot IDs made of letters, digits, underscores, or hyphens.
+Provide feature list and detail, document, export, and validation endpoints for a read-only UI. Return an object with the array `items` and the boolean `hasMore` from the feature list. Add token issuance and mutation endpoints for writers, and history endpoints when enabled. Use `application/json` for successful JSON responses, raw JSON bytes for downloads, and URL-safe snapshot IDs made of letters, digits, underscores, or hyphens.
 
 Return a strong document-wide ETag on document, feature list, and feature detail responses. Treat it as an opaque quoted value. Check `If-Match` and commit as one conditional operation. Return 412 on conflicts. Send the committed document and its ETag after each write, including a `Location` header and 201 for creation.
 

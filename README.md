@@ -620,19 +620,6 @@ public sealed class FeatureBasicHandler : AuthenticationHandler<FeatureBasicOpti
 
 Start the host and open `/featureflags/` over HTTPS. Sign in with the configured account and confirm you can create and save a flag. Rotate the stored hash when your credential provisioning policy changes.
 
-## Package versions
-
-MinVer derives the package and assembly versions from Git tags prefixed with `v`. A commit tagged `v5.0.0` builds version `5.0.0`. After a stable tag, untagged commits build prereleases for the next patch, such as `5.0.1-ci.1` one commit after `v5.0.0`. Before the first tag, builds use `0.1.0-ci` with a suffix based on Git history. [MinVer documentation](https://github.com/adamralph/minver)
-
-For a `5.0.0` release, tag the release commit on `main` with `git tag v5.0.0 <commit>` and push the tag with `git push origin v5.0.0`. The tag push authorizes publication. After verification passes on Linux and Windows, GitHub Actions publishes the tested Linux package and its symbols to NuGet.org. Track publication in the tag's `build-test-pack` workflow run.
-
-### Set up NuGet publishing
-
-1. In GitHub, create the Actions environment `nuget` and limit its deployments to tags matching `v*`. Use a tag ruleset to restrict creation to release maintainers and prevent release tags from being moved or deleted. Add `NUGET_USER` as an environment secret with the NuGet.org profile name of the publishing account.
-2. In NuGet.org, create a Trusted Publishing policy for repository owner `c0nt4ct`, repository `VanillaFeatures.NET`, workflow file `ci.yml`, and environment `nuget`. Set the package pattern to `VanillaFeatures` and grant permission to publish the package and subsequent versions. The release job exchanges its GitHub identity for a temporary API key. [NuGet Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)
-
-To run the sample against a package, pass `-p:UsePackedVanillaFeatures=true` and set `-p:VanillaFeaturesVersion=<package-version>` to the version available in your NuGet feed.
-
 ## License
 
 VanillaFeatures is distributed under the [MIT license](LICENSE).
